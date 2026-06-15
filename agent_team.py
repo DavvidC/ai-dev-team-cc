@@ -63,6 +63,13 @@ def _git(cmd: str) -> str:
 
 
 def setup_branch() -> tuple[str, str]:
+    # If the repo has no commits yet, create an empty initial commit so HEAD exists
+    result = subprocess.run("git rev-parse HEAD", shell=True,
+                            capture_output=True, cwd=str(APP_DIR))
+    if result.returncode != 0:
+        subprocess.run("git commit --allow-empty -m 'chore: initial commit'",
+                       shell=True, cwd=str(APP_DIR))
+
     base   = _git("rev-parse --abbrev-ref HEAD")
     branch = f"ai-dev/task-{int(time.time())}"
     _git(f"checkout -b {branch}")
