@@ -3,122 +3,103 @@
 A four-agent AI development loop powered by the **Claude Code CLI** — no Anthropic API key needed. Uses your existing Claude Code subscription.
 
 ```
-Product Owner → Developer → Reviewer → QA → Product Owner
-└──────────────── repeats until approved or max iterations ──────┘
+Product Owner → Developer → [Validator] → Reviewer ┐
+                                              QA    ├─ parallel
+                            └─────────── PO judges ┘
+└──────────────── repeats until approved or MAX_ITERS ──────┘
 ```
 
 ## How it works
 
 1. **Product Owner** — inspects the codebase, writes a spec with testable acceptance criteria
-2. **Developer** — reads the actual files and implements the spec
-3. **Reviewer** — reads the changed files and flags issues
-4. **QA** — starts the app, runs end-to-end tests against every acceptance criterion
-5. **PO** — reads the changed files and QA results, returns a verdict
-6. If approved → delivered to you. If not → feedback feeds back into the next iteration (up to `MAX_ITERS` times, then escalates to you)
-
-Each agent is a `claude --print` subprocess with full file and shell access to your project directory.
+2. **Developer** — reads files, implements the spec, commits to a feature branch
+3. **Validator** _(optional)_ — runs your linter/tests as a hard gate before review
+4. **Reviewer + QA** — run in parallel; Reviewer reads the diff, QA starts the app and tests every criterion
+5. **PO** — reads the actual changed files and QA results, returns a JSON verdict
+6. If approved → delivered to you with the branch ready to merge. If not → feedback is compressed and fed back (up to `MAX_ITERS` times, then escalates to you)
 
 ## Requirements
 
 - [Claude Code CLI](https://claude.ai/code) installed and logged in
 - Python 3.8+
+- Project should be a git repo (for branching + rollback)
 
-Verify Claude Code is working:
 ```bash
-claude --version
+claude --version   # verify it works
 ```
 
 ## Usage
 
 ```bash
-# Point at your project and give the team a task
 export APP_DIR=/path/to/your/project
 python3 agent_team.py "Add a /health endpoint that returns uptime"
 
-# Leave the goal blank — the PO will inspect the codebase and pick the next best task
-export APP_DIR=/path/to/your/project
+# Let the PO choose what to work on
 python3 agent_team.py
 
-# Tell QA exactly how to start the app (optional — PO figures it out otherwise)
-export APP_DIR=/path/to/your/project
-export START_CMD="npm run dev"
-python3 agent_team.py "Add dark mode"
+# With optional overrides
+export START_CMD="npm run dev"       # how QA starts the app
+export VALIDATE_CMD="npm run lint"   # hard gate after Dev
+python3 agent_team.py "Add pagination"
 ```
 
 ## Configuration
 
-All config is via environment variables:
-
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `APP_DIR` | script directory | Root of the project the agents work on |
-| `START_CMD` | _(auto-detected)_ | Command to start the app for QA testing |
+| `APP_DIR` | script directory | Root of the project |
+| `START_CMD` | _(auto-detected)_ | Command to start the app for QA |
+| `VALIDATE_CMD` | _(none)_ | Linter/test command run after Dev as a hard gate |
 | `MAX_ITERS` | `3` | Max cycles before escalating to you |
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code CLI binary |
 
+## What happens with git
+
+- A branch `ai-dev/task-{timestamp}` is created before any work starts
+- The Dev agent commits directly to that branch
+- On approval you get instructions to review and merge
+- On failure the branch survives so you can inspect or delete it
+
+```bash
+# Review what the agents did
+git diff main..ai-dev/task-1234567890
+
+# Merge if happy
+git merge ai-dev/task-1234567890
+
+# Discard if not
+git branch -D ai-dev/task-1234567890
+```
+
 ## Works with any project type
 
-The PO inspects the project structure to understand what it is and how to run it. No configuration needed for common project types — it reads `package.json`, `requirements.txt`, `Makefile`, `Procfile`, `README`, etc.
+The PO inspects the project to understand what it is and how to run it. No config needed for common stacks.
 
-**Python/FastAPI:**
 ```bash
-export APP_DIR=~/my-api
-python3 agent_team.py "Add rate limiting"
-```
+# Python/FastAPI
+export APP_DIR=~/my-api && python3 agent_team.py "Add rate limiting"
 
-**Node/Express:**
-```bash
-export APP_DIR=~/my-node-app
-export START_CMD="npm start"
-python3 agent_team.py "Add pagination to GET /users"
-```
+# Node/Express
+export APP_DIR=~/my-app && export START_CMD="npm start" && python3 agent_team.py "Add dark mode"
 
-**Any other stack:**
-```bash
-export APP_DIR=~/any-project
-python3 agent_team.py "your task"
+# Anything else
+export APP_DIR=~/any-project && python3 agent_team.py "your task"
 ```
 
 ## Safety
 
-- Agents run shell commands scoped to `APP_DIR` only
-- `--dangerously-skip-permissions` is passed to Claude Code so the loop runs without interactive prompts — point `APP_DIR` at a git branch, not production
-- Keep `MAX_ITERS` low (default 3) to cap cost and prevent runaway loops
+- Agents run scoped to `APP_DIR` only
+- `--dangerously-skip-permissions` is used so the loop runs unattended — point `APP_DIR` at a branch copy, not production
+- Git branching means main is never touched directly
+- `MAX_ITERS` caps runaway loops
 
-## Example output
+## vs. industry tools
 
-```
-################################################################
-  GOAL: Add a /health endpoint
-################################################################
-  PROJECT: /Users/you/my-api
-  ENGINE:  Claude Code CLI
-
-================================================================
-  [CC] PRODUCT OWNER — Planning
-================================================================
-...spec written...
-
-  ITERATION 1 / 3
-
-================================================================
-  [CC] DEVELOPER
-================================================================
-...files edited...
-
-================================================================
-  [CC] REVIEWER
-================================================================
-...LGTM...
-
-================================================================
-  [CC] QA
-================================================================
-...all criteria PASS...
-
-================================================================
-  PO VERDICT: ✅  APPROVED
-================================================================
-
-🎉  Done! Delivering to you.
-```
+| | This | Devin / SWE-agent | CrewAI |
+|--|--|--|--|
+| Cost | Existing CC plan | Separate billing | API billing |
+| Git branching | ✅ | ✅ | ❌ |
+| Parallel agents | ✅ | ❌ | ❌ |
+| Validation gate | ✅ | ✅ | ❌ |
+| Human checkpoints | ❌ | ✅ | ❌ |
+| Browser access | ❌ | ✅ | ❌ |
