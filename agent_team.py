@@ -282,6 +282,28 @@ def run_team(goal: str) -> None:
     accumulated_feedback = ""
     approved         = False
 
+    # Human checkpoint — review the spec before any files are touched
+    print(f"\n{'─'*64}")
+    print("  SPEC READY — review before the team starts coding.")
+    print(f"{'─'*64}")
+    answer = input("\n  Proceed? [y/n/edit] > ").strip().lower()
+    if answer == "n":
+        print("  Aborted.")
+        if in_git and branch:
+            _git(f"checkout {base}")
+            _git(f"branch -D {branch}")
+        return
+    if answer == "edit":
+        print("  Paste your revised spec below. Enter a blank line when done:")
+        lines = []
+        while True:
+            line = input()
+            if line == "":
+                break
+            lines.append(line)
+        if lines:
+            spec = "\n".join(lines)
+
     try:
         for iteration in range(1, MAX_ITERS + 1):
             print(f"\n{'─'*64}\n  ITERATION {iteration} / {MAX_ITERS}\n{'─'*64}")
