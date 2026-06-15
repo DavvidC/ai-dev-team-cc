@@ -12,11 +12,12 @@ Product Owner → Developer → [Validator] → Reviewer ┐
 ## How it works
 
 1. **Product Owner** — inspects the codebase, writes a spec with testable acceptance criteria
-2. **Developer** — reads files, implements the spec, commits to a feature branch
-3. **Validator** _(optional)_ — runs your linter/tests as a hard gate before review
-4. **Reviewer + QA** — run in parallel; Reviewer reads the diff, QA starts the app and tests every criterion
-5. **PO** — reads the actual changed files and QA results, returns a JSON verdict
-6. If approved → delivered to you with the branch ready to merge. If not → feedback is compressed and fed back (up to `MAX_ITERS` times, then escalates to you)
+2. **You** — review the spec and choose `y` to proceed, `n` to abort, or `edit` to revise it
+3. **Developer** — reads files, implements the spec, commits to a feature branch
+4. **Validator** _(optional)_ — runs your linter/tests as a hard gate before review
+5. **Reviewer + QA** — run in parallel; Reviewer reads the diff, QA starts the app and tests every criterion
+6. **PO** — reads the actual changed files and QA results, returns a JSON verdict
+7. If approved → delivered to you with the branch ready to merge. If not → feedback is compressed and fed back (up to `MAX_ITERS` times, then escalates to you)
 
 ## Requirements
 
@@ -101,5 +102,5 @@ export APP_DIR=~/any-project && python3 agent_team.py "your task"
 | Git branching | ✅ | ✅ | ❌ |
 | Parallel agents | ✅ | ❌ | ❌ |
 | Validation gate | ✅ | ✅ | ❌ |
-| Human checkpoints | ❌ | ✅ | ❌ |
+| Human checkpoints | ✅ | ✅ | ❌ |
 | Browser access | ❌ | ✅ | ❌ |
