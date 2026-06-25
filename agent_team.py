@@ -36,6 +36,7 @@ import json
 import subprocess
 import textwrap
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -47,6 +48,7 @@ START_CMD    = os.environ.get("START_CMD", "")
 VALIDATE_CMD = os.environ.get("VALIDATE_CMD", "")
 MAX_ITERS    = int(os.environ.get("MAX_ITERS", "3"))
 CLAUDE       = os.environ.get("CLAUDE_BIN", "claude")
+QA_TIMEOUT   = int(os.environ.get("QA_TIMEOUT", "1200"))
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +80,12 @@ def setup_branch() -> tuple[str, str]:
 
 
 def teardown_branch(branch: str, base: str, approved: bool) -> None:
+    dirty = subprocess.run(
+        "git status --porcelain", shell=True, capture_output=True,
+        text=True, cwd=str(APP_DIR)
+    ).stdout.strip()
+    if dirty:
+        subprocess.run("git stash", shell=True, cwd=str(APP_DIR))
     _git(f"checkout {base}")
     if approved:
         print(f"\n  Branch '{branch}' is ready — review and merge:")
@@ -98,11 +106,11 @@ def is_git_repo() -> bool:
 # ---------------------------------------------------------------------------
 # Run one agent via claude --print
 # ---------------------------------------------------------------------------
-def run_agent(role: str, prompt: str) -> str:
+def run_agent(role: str, prompt: str, timeout: int = 600) -> str:
     result = subprocess.run(
         [CLAUDE, "--print", "--dangerously-skip-permissions", prompt],
         capture_output=True, text=True,
-        cwd=str(APP_DIR), timeout=300,
+        cwd=str(APP_DIR), timeout=timeout,
     )
     output = result.stdout.strip()
     if result.returncode != 0 and result.stderr:
@@ -110,9 +118,30 @@ def run_agent(role: str, prompt: str) -> str:
     return output
 
 
-def run_agent_logged(role: str, prompt: str) -> str:
+def run_agent_timed(role: str, prompt: str, timeout: int = 600) -> tuple[str, float]:
+    start = time.time()
+    output = run_agent(role, prompt, timeout=timeout)
+    return output, time.time() - start
+
+
+def run_agent_logged(role: str, prompt: str, timeout: int = 600) -> str:
     print(f"\n{'='*64}\n  [CC] {role}\n{'='*64}")
-    output = run_agent(role, prompt)
+    result_box: list[str] = []
+    start = time.time()
+
+    def _run() -> None:
+        result_box.append(run_agent(role, prompt, timeout=timeout))
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        print(f"\r  ⏱  {int(time.time() - start)}s", end="", flush=True)
+        time.sleep(0.5)
+    thread.join()
+    elapsed = time.time() - start
+    print(f"\r  ⏱  {elapsed:.1f}s")
+
+    output = result_box[0]
     if output:
         print(textwrap.fill(output[:1200], width=76, subsequent_indent="  "))
     return output
@@ -315,7 +344,7 @@ def run_team(goal: str) -> None:
         for iteration in range(1, MAX_ITERS + 1):
             print(f"\n{'─'*64}\n  ITERATION {iteration} / {MAX_ITERS}\n{'─'*64}")
 
-            dev_summary = run_agent_logged("DEVELOPER", _dev_prompt(spec))
+            dev_summary = run_agent_logged("DEVELOPER", _dev_prompt(spec), timeout=QA_TIMEOUT)
 
             # Validation gate — fail fast before Reviewer + QA
             val_passed, val_output = run_validation()
@@ -329,15 +358,20 @@ def run_team(goal: str) -> None:
 
             # Reviewer + QA in parallel
             print(f"\n  Running Reviewer and QA in parallel...")
+            par_start = time.time()
             with ThreadPoolExecutor(max_workers=2) as ex:
-                fut_review = ex.submit(run_agent, "REVIEWER", _reviewer_prompt(spec, dev_summary))
-                fut_qa     = ex.submit(run_agent, "QA",       _qa_prompt(spec))
-                review    = fut_review.result()
-                qa_report = fut_qa.result()
+                fut_review = ex.submit(run_agent_timed, "REVIEWER", _reviewer_prompt(spec, dev_summary))
+                fut_qa     = ex.submit(run_agent_timed, "QA",       _qa_prompt(spec), QA_TIMEOUT)
+                while not (fut_review.done() and fut_qa.done()):
+                    print(f"\r  ⏱  {int(time.time() - par_start)}s", end="", flush=True)
+                    time.sleep(0.5)
+                review,    review_time = fut_review.result()
+                qa_report, qa_time     = fut_qa.result()
+            print()
 
-            print(f"\n{'='*64}\n  [CC] REVIEWER\n{'='*64}")
+            print(f"\n{'='*64}\n  [CC] REVIEWER  ⏱  {review_time:.1f}s\n{'='*64}")
             print(textwrap.fill(review[:1200], width=76, subsequent_indent="  "))
-            print(f"\n{'='*64}\n  [CC] QA\n{'='*64}")
+            print(f"\n{'='*64}\n  [CC] QA  ⏱  {qa_time:.1f}s\n{'='*64}")
             print(textwrap.fill(qa_report[:1200], width=76, subsequent_indent="  "))
 
             verdict_raw = run_agent_logged(
